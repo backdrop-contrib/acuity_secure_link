@@ -1,0 +1,6 @@
+{
+  "_config_name": "acuity_secure_link.settings",
+  "flood_threshold": 15,
+  "flood_window": 3600,
+  "purge_grace_days": 30
+}

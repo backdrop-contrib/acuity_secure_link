@@ -1,0 +1,16 @@
+name = Secure Link (Acuity Utils)
+description = Secure Link is the plumbing for secure message delivery a "magic link" features including file delivery.
+
+type = module
+backdrop = 1.x
+package = Acuity Utilities
+php = 8.0
+
+dependencies[] = acuity_encrypt
+
+configure = admin/config/acuity-utils/acuity_secure_link
+
+maintainers[albancomputers] = Albany Computer Services
+
+tags[] = Security
+tags[] = Utility

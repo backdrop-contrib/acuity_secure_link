@@ -1,0 +1,147 @@
+<?php
+
+/**
+ * @file
+ * Install, schema, and uninstall hooks for Acuity Secure Link.
+ */
+
+/**
+ * Implements hook_schema().
+ */
+function acuity_secure_link_schema(): array {
+  $schema['acuity_secure_link'] = [
+    'description' => 'Tokenised secure links. Only the SHA-256 hash of each token is stored — the working URL exists only at creation time.',
+    'fields' => [
+      'id' => [
+        'type' => 'serial',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'description' => 'Primary key.',
+      ],
+      'type' => [
+        'type' => 'varchar',
+        'length' => 64,
+        'not null' => TRUE,
+        'description' => 'Consumer link type id, as registered via hook_acuity_secure_link_type_info().',
+      ],
+      'token_hash' => [
+        'type' => 'char',
+        'length' => 64,
+        'not null' => TRUE,
+        'description' => 'SHA-256 hex hash of the raw token. The raw token is never stored.',
+      ],
+      'payload' => [
+        'type' => 'text',
+        'size' => 'big',
+        'not null' => TRUE,
+        'description' => 'JSON payload. Prefixed "tok:" + base64 when encrypted with the token-derived key.',
+      ],
+      'label' => [
+        'type' => 'varchar',
+        'length' => 255,
+        'not null' => TRUE,
+        'default' => '',
+        'description' => 'Human label for admin listings, e.g. the recipient name.',
+      ],
+      'uid' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+        'description' => 'User who created the link.',
+      ],
+      'created' => [
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+        'description' => 'Creation timestamp.',
+      ],
+      'expires' => [
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+        'description' => 'Expiry timestamp. 0 = never expires.',
+      ],
+      'max_views' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+        'description' => 'Maximum successful resolves. 0 = unlimited.',
+      ],
+      'view_count' => [
+        'type' => 'int',
+        'unsigned' => TRUE,
+        'not null' => TRUE,
+        'default' => 0,
+        'description' => 'Number of successful resolves so far.',
+      ],
+      'revoked' => [
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+        'description' => 'Timestamp the link was revoked. 0 = not revoked.',
+      ],
+      'spent' => [
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+        'description' => 'Timestamp the link was consumed by a burn-on-read consumer. Kept for audit instead of deleted; no longer resolves. 0 = not spent.',
+      ],
+      'last_access' => [
+        'type' => 'int',
+        'not null' => TRUE,
+        'default' => 0,
+        'description' => 'Timestamp of the most recent successful resolve.',
+      ],
+    ],
+    'primary key' => ['id'],
+    'unique keys' => [
+      'token_hash' => ['token_hash'],
+    ],
+    'indexes' => [
+      'type' => ['type'],
+      'expires' => ['expires'],
+    ],
+  ];
+  return $schema;
+}
+
+/**
+ * Implements hook_install().
+ */
+function acuity_secure_link_install(): void {
+  config('acuity_secure_link.settings')
+    ->set('flood_threshold', 15)
+    ->set('flood_window', 3600)
+    ->set('purge_grace_days', 30)
+    ->save();
+}
+
+/**
+ * Add the {acuity_secure_link}.spent column (burn-on-read audit state).
+ *
+ * Burn-on-read consumers now mark links spent (kept for audit) instead of
+ * deleting them on consumption.
+ */
+function acuity_secure_link_update_1000(): void {
+  if (!db_field_exists('acuity_secure_link', 'spent')) {
+    db_add_field('acuity_secure_link', 'spent', [
+      'type' => 'int',
+      'not null' => TRUE,
+      'default' => 0,
+      'description' => 'Timestamp the link was consumed by a burn-on-read consumer. Kept for audit instead of deleted; no longer resolves. 0 = not spent.',
+    ]);
+  }
+}
+
+/**
+ * Implements hook_uninstall().
+ */
+function acuity_secure_link_uninstall(): void {
+  $config_directory = config_get_config_directory('active');
+  $file = $config_directory . '/acuity_secure_link.settings.json';
+  if (file_exists($file)) {
+    unlink($file);
+  }
+}
