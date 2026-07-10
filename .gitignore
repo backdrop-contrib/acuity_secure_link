@@ -1,0 +1,18 @@
+# Developer meta files — local only, not for distribution.
+CLAUDE.md
+TODO.md
+
+# OS-generated files.
+.DS_Store
+Thumbs.db
+
+# IDE and editor directories.
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Backup and temp files.
+*~
+*.bak
+*.orig
