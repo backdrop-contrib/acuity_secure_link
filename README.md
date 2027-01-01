@@ -78,7 +78,7 @@ Consumers can call `acuity_secure_link_resolve()` from their own access checks (
 
 ## Issues
 
-Bugs and feature requests should be reported in the Issue Queue: https://github.com/albanycomputers/acuity_secure_link/issues
+Bugs and feature requests should be reported in the Issue Queue: https://github.com/backdrop-contrib/acuity_secure_link/issues
 
 ## Security
 
