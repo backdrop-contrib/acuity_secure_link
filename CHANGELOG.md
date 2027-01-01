@@ -2,6 +2,7 @@
 
 ## 1.x-0.6.0 (2027-01-01)
 
+- Security hardening.
 - Link tokens no longer appear in the site log; update 1001 removes old ones.
 - Encrypted payloads are destroyed when a link is revoked, spent or expired.
 - Opens are checked and counted in one step.
