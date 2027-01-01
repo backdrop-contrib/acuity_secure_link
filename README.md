@@ -80,6 +80,12 @@ Consumers can call `acuity_secure_link_resolve()` from their own access checks (
 
 Bugs and feature requests should be reported in the Issue Queue: https://github.com/albanycomputers/acuity_secure_link/issues
 
+## Security
+
+Reviewed on 1 January 2027 for the kinds of vulnerability reported in the Drupal security advisories of 7 October to 21 December 2026. Those advisories were for Drupal and do not apply to Backdrop directly; this module was checked for the same classes of mistake.
+
+Please report security issues privately to security@backdropcms.org, not in the issue queue.
+
 ## Current Maintainer(s)
 - Steve Moorhouse (albanycomputers) (https://github.com/albanycomputers)
 - Additional maintainers and contributors welcome.
