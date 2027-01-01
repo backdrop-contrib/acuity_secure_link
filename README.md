@@ -94,9 +94,13 @@ The following are on the roadmap but not yet implemented:
 
 ## Credits
 - Steve Moorhouse - Zulip (DrAlbany)
-- Assisted by AI.
-
 - Current development is sponsored by [Albany Computer Services](https://www.albany-computers.co.uk), providers of computer support, [web design](https://www.albanywebdesign.co.uk), and [web hosting](https://www.albany-hosting.co.uk).
+
+## Notes About Use of AI
+
+This module was developed with significant help from AI tools, which were used to write code, plan features and test. The maintainer directs the work, and reviews the code and tries it on real sites before a full release. Alpha and beta versions are for testing, and may not have been fully reviewed yet.
+
+Please look over the code and tell us about anything odd, or anywhere it doesn't follow Backdrop best practice. Issues and pull requests are welcome.
 
 ## License
 This project is GPL v2 or later software. See the LICENSE.txt file in this directory for complete text.
