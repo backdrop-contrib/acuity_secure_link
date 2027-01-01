@@ -1,7 +1,7 @@
 # Secure Link (Acuity Utils)
 **Acuity Secure Link** - A generic tokenised secure-link engine for Backdrop CMS: scoped, expiring, revocable access through a single URL.
 
-Acuity Secure Link is a Backdrop CMS module that provides the plumbing for secure message delivery a "magic link" features: create a link, deliver the URL, and the recipient - no account required - gets exactly the access the link grants, until it expires, is revoked, or reaches its open limit. The module deliberately does nothing user-facing by itself: consumer modules register link types via a hook and provide the page shown when a valid token resolves. The companion `acuity_secure_message` module (secret/document delivery) is the first consumer; site-specific consumers such as document-portal share links plug into the same engine.
+Acuity Secure Link is a module that provides the plumbing for secure message delivery a Secure Secret Link "magic link" features: create a link, deliver the URL, and the recipient, no account required, gets exactly the access the link grants, until it expires, is revoked, or reaches its open limit. The module deliberately does nothing user-facing by itself: consumer modules register link types via a hook and provide the page shown when a valid token resolves. The companion `acuity_secure_message` module (secret/document delivery) is the first consumer; site-specific consumers such as document-portal share links plug into the same engine.
 
 ## Beta Release Notes
 As a beta release, the token engine, resolution endpoint, admin listing, and cron purge are fully functional and verified by CLI test harnesses plus live HTTPS checks (uniform 404s, flood lockout and recovery, security headers, burn-on-read cleanup). Before deploying to production, ensure your Backdrop CMS environment is running PHP 8.0+ and clear your system caches after installation to register the resolution route and admin menu items.
@@ -12,9 +12,11 @@ As a beta release, the token engine, resolution endpoint, admin listing, and cro
 * **Uniform 404 responses:** Unknown, expired, revoked, spent, and open-limit-reached tokens are indistinguishable to the requester - no oracle reveals whether a link ever existed.
 * **Flood control:** The public `s/{token}` endpoint applies per-IP flood limits before any database lookup. Repeated bad tokens lock the requester out (verified: even valid links 404 during lockout). Thresholds are configurable.
 * **Optional zero-knowledge payloads:** A link's payload can be encrypted with a key derived from the token itself (HKDF). Because the token is not stored, the server cannot decrypt the payload at rest - only the holder of the URL can. Used by secure messages; access-grant consumers keep plain payloads the server can enforce.
-* **Consumer plugin architecture:** Register link types with `hook_acuity_secure_link_type_info()`; clean up per-link artifacts (files, records) with `hook_acuity_secure_link_delete()`, invoked on manual delete and cron purge alike.
+* **Consumer plugin architecture:** Register link types with `hook_acuity_secure_link_type_info()`; destroy secrets stored outside the payload with `hook_acuity_secure_link_wipe()` (link revoked, spent or expired); clean up per-link artifacts with `hook_acuity_secure_link_delete()`, invoked on manual delete and cron purge alike.
+* **Dead secrets are destroyed:** An encrypted payload is emptied when its link is revoked or spent, and on the next cron run after it expires. Only the audit row stays for the grace period.
+* **Tokens stay out of the site log:** The engine hides the token from its own log entries and from 404 entries. Your web server's access log still records full URLs.
 * **Expiry, open limits, revocation:** Arbitrary expiry timestamps (consumers offer their own presets), an optional maximum number of opens (link visits), and idempotent revocation with the audit row retained.
-* **Opens are counted, not consumed:** Each link visit (`s/{token}`) counts as one open; follow-on actions on the same link (revealing a secret, downloading an attachment) do not add to the count. Burn-on-read consumers can mark a link **spent** - it stops resolving but its audit row is kept, showing as *Used*, until an administrator deletes it.
+* **Opens are counted safely:** By default each link visit (`s/{token}`) counts as one open. A consumer can count opens itself, when it really shows the content, with `acuity_secure_link_consume()`. The check and the count are one database update, so simultaneous requests cannot go over the limit. Burn-on-read consumers can mark a link **spent** - it stops working and its encrypted payload is destroyed, but the audit row is kept until an administrator deletes it.
 * **Admin listing:** Every link with its label, type, payload summary (encrypted payloads shown as encrypted), dates, open count, status, and **Revoke** / **Delete** operations at **Admin → Configuration → Acuity Utils → Secure Links**.
 * **Automatic hygiene:** Cron purges links that have been expired or revoked beyond a configurable grace period, invoking consumer cleanup for each.
 * **Leak-resistant by default:** Resolution responses send `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex, nofollow`, and are excluded from the anonymous page cache.
@@ -64,6 +66,8 @@ $result = acuity_secure_link_create('my_type', ['nid' => 42], [
 
 acuity_secure_link_resolve($token);        // validates + counts one open, or FALSE
 acuity_secure_link_resolve($token, FALSE); // validates WITHOUT counting an open
+acuity_secure_link_consume($link);         // takes one open; FALSE = none left, don't show the content
+acuity_secure_link_hide_token();           // call in a render callback: keeps the token out of the log
 acuity_secure_link_mark_spent($id);        // burn: stops resolving, audit row kept (shows "Used")
 acuity_secure_link_revoke($id);            // audit row remains
 acuity_secure_link_delete($id);            // permanent; fires the delete hook
