@@ -26,12 +26,20 @@
  *         // Optional: file to include before calling the callback.
  *         'file' => 'mymodule.pages.inc',
  *         'file path' => backdrop_get_path('module', 'mymodule'),
+ *         // Optional: TRUE if the consumer counts opens itself, by calling
+ *         // acuity_secure_link_consume() when the content is really shown.
+ *         // Otherwise each visit (GET) counts as one open.
+ *         'consumer counts opens' => TRUE,
  *       ],
  *     ];
  *   }
  * @endcode
  * The render callback receives ($link, array $payload) and returns a render
  * array or themed output, exactly like a menu page callback.
+ *
+ * Consumers holding secrets outside the payload (e.g. encrypted files) destroy
+ * them in hook_acuity_secure_link_wipe($link), which runs when a link is
+ * revoked, spent or expired, and in hook_acuity_secure_link_delete($link).
  */
 
 // ── Public API ────────────────────────────────────────────────────────────────
@@ -183,32 +191,111 @@ function acuity_secure_link_resolve(string $token, bool $count_open = TRUE): obj
 
   $payload = _acuity_secure_link_decode_payload($link->payload, $token);
   if ($payload === FALSE) {
-    watchdog('acuity_secure_link', 'Link @id: payload failed to decode/decrypt.', ['@id' => $link->id], WATCHDOG_ERROR);
+    _acuity_secure_link_watchdog('Link @id: payload failed to decode/decrypt.', ['@id' => $link->id], WATCHDOG_ERROR);
     return FALSE;
   }
 
   // Count the visit as one open — unless the caller is performing a
   // follow-on action on an already-opened link (e.g. an attachment download)
   // that should not inflate the open count.
-  if ($count_open) {
-    db_update('acuity_secure_link')
-      ->expression('view_count', 'view_count + 1')
-      ->fields(['last_access' => REQUEST_TIME])
-      ->condition('id', $link->id)
-      ->execute();
-    $link->view_count = (int) $link->view_count + 1;
-    $link->last_access = REQUEST_TIME;
+  if ($count_open && !acuity_secure_link_consume($link)) {
+    return FALSE;
   }
 
   $link->payload = $payload;
 
-  watchdog('acuity_secure_link', 'Resolved secure link @id (type @type, opens @count).', [
+  _acuity_secure_link_watchdog('Resolved secure link @id (type @type, opens @count).', [
     '@id' => $link->id,
     '@type' => $link->type,
     '@count' => $link->view_count,
   ], WATCHDOG_NOTICE);
 
   return $link;
+}
+
+/**
+ * Uses up one open of a link, if it has one left.
+ *
+ * The check and the count are a single UPDATE, so two requests arriving
+ * together cannot both take the last open.
+ *
+ * @param object $link
+ *   A resolved link. Its view_count and last_access are updated on success.
+ * @param int|null $max
+ *   Open limit to apply instead of the link's own max_views. 0 = unlimited.
+ *
+ * @return bool
+ *   TRUE if an open was taken. On FALSE the content must not be shown.
+ */
+function acuity_secure_link_consume(object $link, int|null $max = NULL): bool {
+  $max = $max ?? (int) $link->max_views;
+  $query = db_update('acuity_secure_link')
+    ->expression('view_count', 'view_count + 1')
+    ->fields(['last_access' => REQUEST_TIME])
+    ->condition('id', $link->id)
+    ->condition('revoked', 0)
+    ->condition('spent', 0)
+    ->condition(db_or()->condition('expires', 0)->condition('expires', REQUEST_TIME, '>='));
+  if ($max > 0) {
+    $query->condition('view_count', $max, '<');
+  }
+  if (!$query->execute()) {
+    return FALSE;
+  }
+  $link->view_count = (int) db_query('SELECT view_count FROM {acuity_secure_link} WHERE id = :id', [':id' => $link->id])->fetchField();
+  $link->last_access = REQUEST_TIME;
+  return TRUE;
+}
+
+/**
+ * Replaces a live link's encrypted payload, using its raw token.
+ *
+ * Lets a consumer destroy part of a secret while the rest is still needed.
+ */
+function acuity_secure_link_replace_payload(int $id, string $token, array $payload): bool {
+  $json = json_encode($payload);
+  $encrypted = $json === FALSE ? FALSE : acuity_encrypt_encrypt_with_key($json, _acuity_secure_link_derive_key($token));
+  if ($encrypted === FALSE) {
+    return FALSE;
+  }
+  return (bool) db_update('acuity_secure_link')
+    ->fields(['payload' => 'tok:' . $encrypted])
+    ->condition('id', $id)
+    ->condition('token_hash', hash('sha256', $token))
+    ->condition('payload', 'tok:%', 'LIKE')
+    ->execute();
+}
+
+/**
+ * Destroys a dead link's encrypted payload, keeping the audit row.
+ *
+ * Plain (access-grant) payloads are left alone: they hold no secret and say
+ * what the link gave access to.
+ */
+function acuity_secure_link_wipe(object $link): void {
+  module_invoke_all('acuity_secure_link_wipe', $link);
+  db_update('acuity_secure_link')
+    ->fields(['payload' => ''])
+    ->condition('id', $link->id)
+    ->condition('payload', 'tok:%', 'LIKE')
+    ->execute();
+}
+
+/**
+ * Takes the token out of the request details that Backdrop logs.
+ *
+ * Every watchdog() entry records the request URI, and a 404 logs the path, so
+ * without this a live link could be read from the site log. Call it before
+ * returning a 404 for a token URL, and from a consumer's render callback.
+ * Forms built afterwards need an explicit #action.
+ */
+function acuity_secure_link_hide_token(bool $hide_path = FALSE): void {
+  $_SERVER['REQUEST_URI'] = base_path() . 's/hidden';
+  unset($_SERVER['HTTP_REFERER']);
+  if ($hide_path) {
+    $_GET['q'] = 's/hidden';
+    unset($_GET['destination']);
+  }
 }
 
 /**
@@ -230,6 +317,7 @@ function acuity_secure_link_revoke(int $id): bool {
       ->fields(['revoked' => REQUEST_TIME])
       ->condition('id', $id)
       ->execute();
+    acuity_secure_link_wipe($link);
     watchdog('acuity_secure_link', 'Revoked secure link @id (type @type).', ['@id' => $id, '@type' => $link->type], WATCHDOG_NOTICE);
   }
   return TRUE;
@@ -243,9 +331,9 @@ function acuity_secure_link_revoke(int $id): bool {
  * link vanishing. A spent link no longer resolves — like revoked or expired,
  * it returns a uniform 404 to the recipient. Idempotent.
  *
- * The row is kept for audit, but the SECRET must not be: consumers should
- * remove their own sensitive at-rest artifacts (e.g. encrypted attachment
- * blobs) themselves when marking a link spent — this only flags the row.
+ * The row is kept for audit, but the secret is not: an encrypted payload is
+ * emptied, and hook_acuity_secure_link_wipe() lets consumers destroy anything
+ * they stored elsewhere.
  *
  * Spent links are NOT auto-purged by cron; they persist until an
  * administrator deletes them via acuity_secure_link_delete().
@@ -266,7 +354,8 @@ function acuity_secure_link_mark_spent(int $id): bool {
       ->fields(['spent' => REQUEST_TIME])
       ->condition('id', $id)
       ->execute();
-    watchdog('acuity_secure_link', 'Secure link @id (type @type) marked spent.', ['@id' => $id, '@type' => $link->type], WATCHDOG_NOTICE);
+    acuity_secure_link_wipe($link);
+    _acuity_secure_link_watchdog('Secure link @id (type @type) marked spent.', ['@id' => $id, '@type' => $link->type], WATCHDOG_NOTICE);
   }
   return TRUE;
 }
@@ -363,6 +452,23 @@ function acuity_secure_link_type_info(): array {
 }
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
+
+/**
+ * Logs a message without the token that is in the current URL.
+ */
+function _acuity_secure_link_watchdog(string $message, array $variables, int $severity): void {
+  $uri = $_SERVER['REQUEST_URI'] ?? NULL;
+  $referer = $_SERVER['HTTP_REFERER'] ?? NULL;
+  acuity_secure_link_hide_token();
+  watchdog('acuity_secure_link', $message, $variables, $severity);
+  // Put them back: a consumer's form uses the request URI as its action.
+  if ($uri !== NULL) {
+    $_SERVER['REQUEST_URI'] = $uri;
+  }
+  if ($referer !== NULL) {
+    $_SERVER['HTTP_REFERER'] = $referer;
+  }
+}
 
 /**
  * Derives the per-link 32-byte payload key from a raw token.
@@ -462,7 +568,7 @@ function acuity_secure_link_permission(): array {
     ],
     'create secure links' => [
       'title' => t('Create secure links'),
-      'description' => t('Create links via consumer modules and revoke own links.'),
+      'description' => t('Create links via consumer modules, such as Secure Message.'),
       'restrict access' => TRUE,
     ],
   ];
@@ -483,11 +589,25 @@ function acuity_secure_link_config_info(): array {
 /**
  * Implements hook_cron().
  *
- * Purges links that have been expired or revoked for longer than the grace
- * period. The grace period keeps recently dead links visible in the admin
+ * Destroys the secrets of links that are expired, revoked or used, then purges
+ * the rows of links expired or revoked for longer than the grace period. The grace period keeps recently dead links visible in the admin
  * listing for auditing.
  */
 function acuity_secure_link_cron(): void {
+  $dead = db_or()
+    ->condition('revoked', 0, '>')
+    ->condition('spent', 0, '>')
+    ->condition(db_and()->condition('expires', 0, '>')->condition('expires', REQUEST_TIME, '<'));
+  $links = db_select('acuity_secure_link', 'l')
+    ->fields('l')
+    ->condition('payload', 'tok:%', 'LIKE')
+    ->condition($dead)
+    ->execute()
+    ->fetchAll();
+  foreach ($links as $link) {
+    acuity_secure_link_wipe($link);
+  }
+
   $grace_days = (int) (config_get('acuity_secure_link.settings', 'purge_grace_days') ?? 30);
   $cutoff = REQUEST_TIME - ($grace_days * 86400);
 

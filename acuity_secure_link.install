@@ -136,6 +136,43 @@ function acuity_secure_link_update_1000(): void {
 }
 
 /**
+ * Destroy the secrets of dead links, and remove link tokens from the site log.
+ */
+function acuity_secure_link_update_1001(): void {
+  acuity_secure_link_cron();
+
+  if (!db_table_exists('watchdog')) {
+    return;
+  }
+  // Same-length replacement, as variables holds serialized strings.
+  $clean = function ($text) {
+    return preg_replace('#(s|dl)((?:/|%2F|%252F))[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])#i', '$1$2' . str_repeat('x', 43), (string) $text);
+  };
+  $last = 0;
+  do {
+    $rows = db_query_range("SELECT wid, message, variables, location, referer FROM {watchdog} WHERE wid > :last AND (location LIKE :a OR location LIKE :b OR referer LIKE :a OR message LIKE :c OR message LIKE :b) ORDER BY wid", 0, 500, [
+      ':last' => $last,
+      ':a' => '%/s/%',
+      ':b' => '%secure-message/dl/%',
+      ':c' => 's/%',
+    ])->fetchAll();
+    foreach ($rows as $row) {
+      $last = $row->wid;
+      $fields = [];
+      foreach (['message', 'variables', 'location', 'referer'] as $name) {
+        $new = $clean($row->$name);
+        if ($new !== (string) $row->$name) {
+          $fields[$name] = $new;
+        }
+      }
+      if ($fields) {
+        db_update('watchdog')->fields($fields)->condition('wid', $row->wid)->execute();
+      }
+    }
+  } while ($rows);
+}
+
+/**
  * Implements hook_uninstall().
  */
 function acuity_secure_link_uninstall(): void {

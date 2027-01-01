@@ -33,6 +33,9 @@ function acuity_secure_link_admin_list(): array {
     if (str_starts_with($link->payload, 'tok:')) {
       $payload_summary = t('Encrypted (token-derived key)');
     }
+    elseif ($link->payload === '') {
+      $payload_summary = t('Destroyed');
+    }
     else {
       $payload_summary = truncate_utf8($link->payload, 60, FALSE, TRUE);
     }
@@ -54,10 +57,9 @@ function acuity_secure_link_admin_list(): array {
       check_plain($payload_summary),
       format_date($link->created, 'short'),
       $link->expires > 0 ? format_date($link->expires, 'short') : t('Never'),
-      // How many times the recipient has opened (visited) the link. Follow-on
-      // actions on the same link (revealing the secret, downloading an
-      // attachment) do not add to this; shows "N of max" when the link carries
-      // a maximum-open limit.
+      // How many times the content has been opened. For secure messages that is
+      // each reveal; for other types, each visit. Shows "N of max" when the
+      // link carries a maximum-open limit.
       (int) $link->max_views > 0
         ? t('@count of @max', ['@count' => (int) $link->view_count, '@max' => (int) $link->max_views])
         : (string) (int) $link->view_count,
