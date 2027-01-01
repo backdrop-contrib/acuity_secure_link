@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.x-0.6.1 (2027-01-01)
+
+- No code changes. README updated; version matches Secure Message 1.x-0.6.1.
+
 ## 1.x-0.6.0 (2027-01-01)
 
 - Security hardening.
