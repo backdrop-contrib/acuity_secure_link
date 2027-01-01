@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.x-0.6.0 (unreleased)
+## 1.x-0.6.0 (2027-01-01)
 
 - Link tokens no longer appear in the site log; update 1001 removes old ones.
 - Encrypted payloads are destroyed when a link is revoked, spent or expired.
